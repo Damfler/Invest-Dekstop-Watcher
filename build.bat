@@ -2,14 +2,6 @@
 setlocal EnableDelayedExpansion
 chcp 65001 >nul 2>&1
 
-:: Запрос прав администратора если их нет
-net session >nul 2>&1
-if errorlevel 1 (
-    echo Запрашиваем права администратора...
-    powershell -Command "Start-Process cmd -ArgumentList '/c pushd \"%~dp0\" && \"%~f0\"' -Verb RunAs"
-    exit /b
-)
-
 :: Переходим в папку скрипта (работает с UNC-путями \\wsl.localhost\...)
 pushd "%~dp0"
 title T-Bank Invest Build
@@ -31,21 +23,16 @@ echo Python: %PY_VER%
 :: Install dependencies
 echo.
 echo [1/3] Installing dependencies...
-python -m pip install -q -r requirements.txt
+if not exist .venv\Scripts\python.exe python -m venv .venv
+if errorlevel 1 exit /b 1
+call .venv\Scripts\activate.bat
+if errorlevel 1 exit /b 1
+python -m pip install -q -r requirements-build.txt
 if errorlevel 1 (
     echo [ERROR] pip install failed.
     pause & exit /b 1
 )
 
-:: Install PyInstaller
-python -m pip install -q "pyinstaller>=6.0"
-if errorlevel 1 (
-    echo [ERROR] Failed to install PyInstaller.
-    pause & exit /b 1
-)
-
-:: Clean old build
-echo.
 echo [2/3] Cleaning previous build...
 if exist dist\Stack.exe (
     del /f /q dist\Stack.exe

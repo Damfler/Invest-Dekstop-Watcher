@@ -75,15 +75,16 @@ def reset_config():
                 {"name": "Т-Банк", "broker": "tbank",
                  "token": TOKEN_STUB, "enabled": True, "use_sandbox": False}
             ]
-            with open(config_file, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2, ensure_ascii=False)
+            from core.config import save_config
+            save_config(cfg)
             removed.append("config.json (connections сброшены)")
         except Exception as e:
             print(f"Не удалось сбросить config.json: {e}")
     else:
         removed.append("config.json отсутствовал")
 
-    for fpath, label in [(dismissed_file, "dismissed.json"), (cache_file, "cache.json")]:
+    for fpath, label in [(dismissed_file, "dismissed.json"), (cache_file, "cache.json"),
+                         (os.path.join(base, "history.json"), "history.json")]:
         if os.path.exists(fpath):
             os.remove(fpath)
             removed.append(label)
@@ -95,6 +96,19 @@ def reset_config():
 
 
 def main():
+    if "--smoke-test" in sys.argv:
+        from pathlib import Path
+        from core.app import StackTrayApp
+        from core.secrets_win import seal, unseal
+        from ui.window import _HTML_FILE
+        import openpyxl
+        import webview
+        if unseal(seal("demo", "test"), "test") != "demo":
+            raise RuntimeError("DPAPI")
+        for name in ("dashboard.html", "portfolio.js", "dashboard.js"):
+            if not Path(_HTML_FILE).with_name(name).is_file():
+                raise RuntimeError(name)
+        return
     if "--reset" in sys.argv:
         reset_config()
         sys.exit(0)
@@ -113,7 +127,18 @@ def main():
     from core.app import StackTrayApp
     from ui.wizard import needs_wizard, run_wizard
 
-    cfg = load_config()
+    from core.config import InvalidConfig, CONFIG_FILE
+    try:
+        cfg = load_config()
+    except InvalidConfig:
+        from tkinter import messagebox
+        import uuid
+        if not messagebox.askyesno("Stack", "Настройки повреждены или недоступны. "
+                "Сохранить оригинал отдельно и заново настроить подключения? "
+                "Резервная копия может содержать открытые токены."):
+            return
+        os.rename(CONFIG_FILE, CONFIG_FILE + "." + uuid.uuid4().hex + ".bak")
+        cfg = load_config()
 
     # Мастер первого запуска — если токен не введён
     if needs_wizard(cfg):
@@ -138,7 +163,7 @@ def main():
             continue
         try:
             apis.append((
-                conn.get("name", broker),
+                conn["connection_id"],
                 create_api(conn),
             ))
         except ValueError as e:

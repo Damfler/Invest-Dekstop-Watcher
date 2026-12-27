@@ -59,7 +59,7 @@
 | 🔍 **Search & filters** | Position search, 6 sort modes, filters by instrument type |
 | 📤 **Export** | Excel (.xlsx with formulas) and XML, 2 sheets |
 | 🔔 **Notifications** | Windows toasts: coupons, dividends, maturities, offers and portfolio moves; grouped reminders with persistent deduplication |
-| 🔄 **Auto-update** | Via GitHub Releases — one click, automatic restart |
+| 🔄 **Auto-update** | GitHub Releases, signed builds only |
 | 🎬 **Streamer mode** | Blur balances with one click |
 | ⌨️ **Hotkeys** | `Ctrl+R` refresh, `Esc` close, `1-4` switch tabs |
 | 💿 **Compact mode** | Mono table layout — minimal chrome for daily use |
@@ -73,7 +73,7 @@
 3. Create a token in **T-Invest → Settings → API → Create token** (read-only)
 4. Paste the token in the wizard; optionally enable “Run with Windows”
 
-User data is stored in `%APPDATA%\Stack\` (config, cache, logs). The app itself is a single `Stack.exe` (~50–80 MB), no extra runtime required.
+User data is stored in `%APPDATA%\Stack` (config, cache, logs). The app itself is a single `Stack.exe` (~50–80 MB), no extra runtime required.
 
 ### 🛠 From source
 
@@ -92,7 +92,7 @@ TBANK_TOKEN=t.your_token_here
 
 ## Configuration
 
-`config.json` is created automatically in `%APPDATA%\Stack\` (`.exe`) or next to the script (dev). Most options are available in the dashboard — **Settings** (gear in the header).
+`config.json` is created automatically in `%APPDATA%\Stack` (`.exe`) or next to the script (dev). Most options are available in the dashboard — **Settings** (gear in the header).
 
 | Parameter | Description |
 |----------|----------|
@@ -109,6 +109,10 @@ Notifications describe **scheduled** events reported by the broker, not confirme
 The `notifications` object controls `coupon_today`, `coupon_tomorrow`, `dividend_today`, `dividend_tomorrow`, `maturity_today`, `maturity_tomorrow`, `offer_warn`, `offer_crit` and `portfolio_move`. Portfolio movement alerts fire at most once per direction per day. `notifications.json` remembers delivered reminders across restarts (90 days, up to 1,000 entries); deleting it resets that history.
 
 ## Updates
+
+Version 2.9.2 migrates saved API tokens to Windows user-scoped DPAPI. Environment overrides stay in memory. An invalid configuration requires explicit recovery. The backup may contain plaintext from older releases. Keep a way to reissue tokens before changing Windows profiles or downgrading.
+
+Automatic installation requires a SHA-256 digest and valid Authenticode signatures on both executables with the same signing certificate. Unsigned builds require a manual upgrade. The included build workflow does not sign executables.
 
 Updates work in the packaged `.exe` only. A GitHub Release must contain `Stack.exe` and have a version greater than the installed version. Commits pushed to the repository, or replacing an asset on the same version, do not trigger an update. Use **Settings → Check for updates** to check manually; the startup check follows `auto_update`.
 
@@ -267,7 +271,7 @@ Broker list lives in `constants.BROKERS` + `wizard.py`. To add one: implement an
 | 🔍 **Поиск и фильтры** | Поиск позиций, сортировка по 6 критериям, фильтры по типу |
 | 📤 **Экспорт** | Excel (.xlsx с формулами) и XML, 2 листа |
 | 🔔 **Уведомления** | Toast: купоны, дивиденды, погашения, оферты и движения портфеля; группировка событий и защита от повторов после перезапуска |
-| 🔄 **Автообновление** | Через GitHub Releases — одна кнопка, перезапуск автоматически |
+| 🔄 **Автообновление** | Через GitHub Releases для подписанных сборок |
 | 🎬 **Режим стримера** | Размытие балансов одним кликом |
 | ⌨️ **Горячие клавиши** | `Ctrl+R` обновить, `Esc` закрыть, `1-4` табы |
 | 💿 **Компактный режим** | Mono-таблица без лишних элементов — для повседневного использования |
@@ -281,7 +285,7 @@ Broker list lives in `constants.BROKERS` + `wizard.py`. To add one: implement an
 3. Создай токен в **Т-Инвестиции → Настройки → API → Создать токен** (только чтение)
 4. Вставь токен в мастер, поставь галку «Запускать с Windows»
 
-Пользовательские данные хранятся в `%APPDATA%\Stack\` (config, cache, logs). Само приложение — один `Stack.exe` ~50–80 МБ, без зависимостей.
+Пользовательские данные хранятся в `%APPDATA%\Stack` (config, cache, logs). Само приложение — один `Stack.exe` ~50–80 МБ, без зависимостей.
 
 ### 🛠 Из исходников
 
@@ -300,7 +304,7 @@ TBANK_TOKEN=t.твой_токен
 
 ## Конфигурация
 
-`config.json` создаётся автоматически в `%APPDATA%\Stack\` (`.exe`) или рядом со скриптом (dev). Большинство параметров переключаются из дашборда — раздел «Настройки» (шестерёнка в шапке).
+`config.json` создаётся автоматически в `%APPDATA%\Stack` (`.exe`) или рядом со скриптом (dev). Большинство параметров переключаются из дашборда — раздел «Настройки» (шестерёнка в шапке).
 
 | Параметр | Описание |
 |----------|----------|
@@ -317,6 +321,12 @@ TBANK_TOKEN=t.твой_токен
 Объект `notifications` управляет переключателями `coupon_today`, `coupon_tomorrow`, `dividend_today`, `dividend_tomorrow`, `maturity_today`, `maturity_tomorrow`, `offer_warn`, `offer_crit` и `portfolio_move`. Уведомление о движении портфеля приходит максимум один раз на направление в день. `notifications.json` сохраняет историю напоминаний между перезапусками (90 дней, до 1 000 записей); удаление файла сбрасывает историю.
 
 ## Обновления
+
+Начиная с 2.9.2 при первом запуске Stack переносит сохранённые токены под защиту Windows DPAPI текущего пользователя. Значения из .env действуют только в памяти. Повреждённый конфиг сохраняется отдельно после подтверждения в диалоге. Старые резервные копии могут содержать открытые токены. При переходе на другой компьютер, смене профиля Windows или возврате к старой версии может потребоваться повторный ввод токенов.
+
+Для автоматической установки обязательны SHA-256 из метаданных релиза и действительные подписи Authenticode одним сертификатом у обоих EXE. Текущий процесс сборки выпускает неподписанные файлы. Их устанавливают вручную.
+
+Рублёвый остаток учитывает только явные позиции RUB. Металлы и валютные позиции входят в портфель отдельно. При отсутствии информации о блокировках остаток может отличаться от доступной для вывода суммы. Амортизация отделена от купонов. Оценка YTM приближённая. История общая для активного набора подключений, при смене токена начинается отдельная серия.
 
 Обновление работает только в готовом `.exe`. В GitHub Releases должен быть опубликован `Stack.exe` с версией выше установленной. Коммиты в репозитории и замена файла в релизе с прежним номером не запускают обновление. Ручная проверка доступна в **Настройки → Проверить обновления**; проверка при старте зависит от `auto_update`.
 
@@ -436,3 +446,19 @@ python tools/gen_social_preview.py --all      # обе локали сразу
 </div>
 
 </details>
+
+## Проверки на Windows
+
+В локальном виртуальном окружении Python 3.13 выполните следующие команды.
+
+```powershell
+python -m pip install -r requirements-build.txt
+python -m unittest discover -s tests -v
+node --test tests/dashboard.test.cjs
+python -m PyInstaller stack.spec --noconfirm --clean
+$p = Start-Process -FilePath dist/Stack.exe -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
+$p.WaitForExit(60000)
+$p.ExitCode
+```
+
+Проверка EXE загружает зависимости, проверяет наличие ресурсов и выполняет цикл шифрования тестовой строки в профиле Windows. Она не читает подключения, не запускает трей и не вызывает API брокеров. Ожидается код 0. Для разработки команда --reset сбрасывает подключения, историю, кэш и скрытые предупреждения. Файл .env сохраняется.

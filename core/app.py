@@ -32,6 +32,8 @@ class StackTrayApp:
         self._store      = store
         self._notif      = NotificationManager(cfg)
         self._refresh_lock = threading.Lock()
+        self._refresh_running = False
+        self._pending_calendar = False
 
         self._blink_state  = False
         self._blink_thread: threading.Thread | None = None
@@ -108,19 +110,30 @@ class StackTrayApp:
     #  Обновление данных
     # ──────────────────────────────────────────
     def _do_refresh(self, force_bonds: bool = False):
-        if not self._refresh_lock.acquire(blocking=False):
-            return
-        try:
-            self._refresh_data(force_bonds)
-        finally:
-            self._refresh_lock.release()
+        with self._refresh_lock:
+            if self._refresh_running:
+                self._pending_calendar |= force_bonds
+                return
+            self._refresh_running = True
+        while True:
+            try:
+                self._refresh_data(force_bonds)
+            except Exception:
+                with self._refresh_lock:
+                    self._refresh_running = False
+                raise
+            with self._refresh_lock:
+                if not self._pending_calendar:
+                    self._refresh_running = False
+                    return
+                self._pending_calendar = False
+                force_bonds = True
 
     def _refresh_data(self, force_bonds: bool = False):
         log.info("Обновление данных...")
         self._store.fetch_portfolio()
         log.info("Портфель обновлён: %s", self._store.last_update)
 
-        s = self._store.snapshot()
         need_bond = (
             force_bonds
             or self._store.last_bond_update is None
@@ -143,11 +156,14 @@ class StackTrayApp:
 
         # Уведомления
         s = self._store.snapshot()
-        if not s["error"]:
+        fresh = {p.get("account_id") for p in s["portfolios"] if not p.get("stale")}
+        confirmed = [e for e in s["bond_events"] if not e.get("stale")
+                     and (not s["error"] or e.get("account_id") in fresh)]
+        if not s["error"] or confirmed:
             self._notif.fire(
-                bond_events    = s["bond_events"],
+                bond_events    = confirmed,
                 dismissed      = s["dismissed"],
-                portfolios     = s["portfolios"],
+                portfolios     = [] if s["error"] else s["portfolios"],
                 offer_warn_days = self._cfg.get("notify_offer_days", 2),
             )
 
@@ -311,6 +327,8 @@ class StackTrayApp:
 
         # pystray в своём потоке (run_detached), главный = webview
         self._icon.run_detached()
+        from utils.updater import signal_ready
+        signal_ready()
 
     def _check_update(self):
         """Проверяет обновления через GitHub Releases."""

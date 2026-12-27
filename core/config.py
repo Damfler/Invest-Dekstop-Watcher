@@ -2,7 +2,10 @@
 config.py — загрузка и сохранение конфигурации.
 Токен берётся из .env (для разработки) или config.json (для пользователя).
 """
+import math
+import uuid
 import json
+from core.secrets_win import seal, unseal
 from copy import deepcopy
 import tempfile
 import os
@@ -86,6 +89,25 @@ DEFAULT_CONFIG: dict = {
 }
 
 
+class InvalidConfig(ValueError):
+    pass
+
+
+def _context(c):
+    return f"Stack/{c['broker']}/{c['connection_id']}/{bool(c.get('use_sandbox'))}"
+
+
+def _number(cfg, key, convert, minimum, maximum):
+    try:
+        value = cfg.get(key)
+        number = convert(value)
+        if not isinstance(value, bool) and math.isfinite(number) and minimum <= number <= maximum:
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return DEFAULT_CONFIG[key]
+
+
 def load_config() -> dict:
     if not os.path.exists(CONFIG_FILE):
         _write_default()
@@ -96,48 +118,16 @@ def load_config() -> dict:
             raw = f.read()
         cfg = json.loads(raw)
 
-    except json.JSONDecodeError as e:
-        # Показываем конкретную проблемную строку
-        lines = raw.splitlines()
-        bad_line = lines[e.lineno - 1] if e.lineno <= len(lines) else ""
-        backup   = CONFIG_FILE + ".bak"
+    except (ValueError, UnicodeError):
+        raise InvalidConfig("Не удалось прочитать config.json") from None
+    if not isinstance(cfg, dict):
+        raise InvalidConfig("Неверный формат config.json")
 
-        print("=" * 60)
-        print("ОШИБКА: config.json содержит невалидный JSON.")
-        print(f"  Строка {e.lineno}, позиция {e.colno}: {e.msg}")
-        print(f"  → {bad_line!r}")
-        print()
-        print("Возможные причины:")
-        print("  • Случайно добавлен текст/комментарий в файл")
-        print("  • Файл сохранён с неверной кодировкой")
-        print("  • Незакрытая кавычка или лишняя запятая")
-        print()
-
-        # Пробуем спасти токен из сломанного файла
-        import re
-        token_match = re.search(r'"token"\s*:\s*"([^"]{10,})"', raw)
-        saved_token = token_match.group(1) if token_match else None
-
-        # Сохраняем бэкап сломанного файла
-        try:
-            import shutil
-            shutil.copy2(CONFIG_FILE, backup)
-            print(f"Сломанный файл сохранён как: {backup}")
-        except Exception:
-            pass
-
-        # Создаём чистый конфиг
-        _write_default(token=saved_token)
-        if saved_token:
-            print(f"Токен из старого файла сохранён: {saved_token[:8]}…")
-            print("Создан новый config.json — перезапустите приложение.")
-        else:
-            print("Создан новый config.json — вставьте токен и перезапустите.")
-        print("=" * 60)
-        sys.exit(1)
-
+    migrate = "token" in cfg
     # Миграция старого формата: {broker, token} → connections[0]
     if "connections" not in cfg and "token" in cfg:
+        if "broker" not in cfg and cfg.get("token") not in (None, "", TOKEN_STUB):
+            raise InvalidConfig("Укажите брокера для старого подключения")
         old_broker  = cfg.pop("broker", "tbank")
         old_token   = cfg.pop("token", TOKEN_STUB)
         old_sandbox = cfg.pop("use_sandbox", False)
@@ -163,12 +153,43 @@ def load_config() -> dict:
 
     _merge(cfg, DEFAULT_CONFIG)
 
-    # Валидация
-    cfg["notify_move_pct"]   = max(0.1, float(cfg.get("notify_move_pct",   1.0)))
-    cfg["notify_offer_days"] = max(0,   int(cfg.get("notify_offer_days",   2)))
-    cfg["bond_horizon_days"] = int(cfg.get("bond_horizon_days", 365))
+    if not isinstance(cfg.get("notifications"), dict):
+        cfg["notifications"] = deepcopy(DEFAULT_CONFIG["notifications"])
+    cfg["notify_move_pct"] = _number(cfg, "notify_move_pct", float, 0.1, 100000)
+    cfg["notify_offer_days"] = _number(cfg, "notify_offer_days", int, 0, 36500)
+    cfg["bond_horizon_days"] = _number(cfg, "bond_horizon_days", int, 1, 36500)
     if cfg.get("bond_sort") not in ("date", "amount"):
         cfg["bond_sort"] = "date"
+
+    cfg.setdefault("connections", [])
+    if not isinstance(cfg.get("connections"), list):
+        raise InvalidConfig("Нет списка подключений")
+    ids = set()
+    for c in cfg["connections"]:
+        if not isinstance(c, dict) or c.get("broker") not in ("tbank", "bcs"):
+            raise InvalidConfig("Проверьте брокера")
+        c.pop("_env", None)
+        if not c.get("connection_id"):
+            c["connection_id"] = uuid.uuid4().hex
+            migrate = True
+        key = c["connection_id"]
+        if not isinstance(key, str) or key in ids:
+            raise InvalidConfig("Проверьте идентификаторы подключений")
+        ids.add(key)
+        if c.get("protected_token"):
+            if "token" in c:
+                migrate = True
+            try:
+                c["token"] = unseal(c["protected_token"], _context(c))
+            except (OSError, ValueError, TypeError):
+                raise InvalidConfig("Не удалось открыть сохранённое подключение") from None
+        elif c.get("token") not in (None, "", TOKEN_STUB):
+            if not isinstance(c["token"], str):
+                raise InvalidConfig("Неверный формат подключения")
+            migrate = True
+    if migrate:
+        save_config(cfg)
+        return load_config()
 
     # .env — обновляет подключение соответствующего брокера (для разработки)
     _env_file = os.path.join(BASE_DIR, ".env")
@@ -195,20 +216,34 @@ def _apply_env_token(cfg: dict, token: str, broker: str = "tbank"):
     conns = cfg.setdefault("connections", [])
     for c in conns:
         if c.get("broker") == broker:
+            c["_env"] = True
             c["token"] = token
             return
     conns.append({
         "name": BROKERS.get(broker, broker), "broker": broker, "token": token,
+        "_env": True, "connection_id": uuid.uuid5(uuid.NAMESPACE_URL, "Stack/env/"+broker).hex,
         "enabled": True, "use_sandbox": False,
     })
 
 
-def _write_default(token: str | None = None):
-    """Записывает независимый дефолтный конфиг, опционально с токеном."""
-    cfg = deepcopy(DEFAULT_CONFIG)
-    if token:
-        _apply_env_token(cfg, token)
-    save_config(cfg)
+def _write_default():
+    save_config(deepcopy(DEFAULT_CONFIG))
+
+
+def _persistent(cfg):
+    data = deepcopy(cfg)
+    data.pop("token", None)
+    for c in data.get("connections", []):
+        c.setdefault("connection_id", uuid.uuid4().hex)
+        token = c.pop("token", None)
+        if c.pop("_env", False):
+            continue
+        if token and token != TOKEN_STUB:
+            c["protected_token"] = seal(token, _context(c))
+        elif token == TOKEN_STUB:
+            c.pop("protected_token", None)
+            c["token"] = TOKEN_STUB
+    return data
 
 
 def save_config(cfg: dict):
@@ -220,7 +255,7 @@ def save_config(cfg: dict):
             prefix=".config-", suffix=".tmp", delete=False,
         ) as f:
             temp_path = f.name
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
+            json.dump(_persistent(cfg), f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
         os.replace(temp_path, CONFIG_FILE)

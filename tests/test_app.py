@@ -56,6 +56,27 @@ class AppTests(unittest.TestCase):
         self.app._do_refresh()
         self.app._notif.fire.assert_not_called()
 
+    def test_partial_outage_keeps_confirmed_events_only(self):
+        snap = self.store.snapshot.return_value
+        good = dict(account_id="a", type="offer")
+        snap.update(error="offline", portfolios=[dict(account_id="a"), dict(account_id="b", stale=True)],
+                    bond_events=[good, dict(account_id="b"), dict(account_id="a", stale=True)])
+        self.app._do_refresh()
+        args = self.app._notif.fire.call_args.kwargs
+        self.assertEqual(args["bond_events"], [good])
+        self.assertEqual(args["portfolios"], [])
+
+    def test_horizon_changed_during_refresh_is_coalesced(self):
+        calls = []
+        def refresh(force):
+            calls.append(force)
+            if len(calls) == 1:
+                self.app._do_refresh(True)
+                self.app._do_refresh(True)
+        with patch.object(self.app, "_refresh_data", side_effect=refresh):
+            self.app._do_refresh()
+        self.assertEqual(calls, [False, True])
+
     def test_invalidated_calendar_refreshes_immediately(self):
         self.store.last_bond_update = None
         self.app._do_refresh()

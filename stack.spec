@@ -55,7 +55,8 @@ if os.path.isdir(_banks_dir):
                           os.path.join('assets', 'icons', 'banks')))
 
 # HTML-дашборд
-datas.append((os.path.join(BASE, 'assets', 'dashboard.html'), 'assets'))
+for asset in ('dashboard.html', 'dashboard.js', 'portfolio.js'):
+    datas.append((os.path.join(BASE, 'assets', asset), 'assets'))
 
 # Корневой CA Минцифры — Т-Банк отдаёт цепочку, которой нет в certifi
 _ca_pem = os.path.join(BASE, 'assets', 'certs', 'russian_trusted_ca.pem')
@@ -79,10 +80,8 @@ hidden_imports = [
     'PIL.ImageDraw',
     'PIL.ImageFont',
     'plyer.platforms.win.notification',
-    'win32api', 'win32con', 'win32gui',
-    'pkg_resources.py2_compat',
     'requests',
-    'requests.packages.urllib3',
+    'urllib3',
     'certifi',
     # Наши пакеты
     'core', 'core.app', 'core.data_store', 'core.config', 'core.cache',
@@ -94,7 +93,6 @@ hidden_imports = [
 
 try:
     import webview
-    hidden_imports += collect_submodules('webview')
     hidden_imports += ['webview.platforms.winforms']
 except ImportError:
     pass

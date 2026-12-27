@@ -39,6 +39,9 @@ class _DashboardAPI:
 
     def get_data(self) -> str:
         s = self._store.snapshot()
+        from utils.analytics import compute_portfolio_ytm
+        for row in s.get("bond_analytics", []):
+            row["ytm"] = compute_portfolio_ytm([row]) if row.get("annual_coupon") else None
         s["theme"] = self._cfg.get("theme", "system")
         s["use_logos"] = self._cfg.get("use_logos", False)
         s["bond_horizon_days"] = self._cfg.get("bond_horizon_days", 365)
@@ -81,7 +84,7 @@ class _DashboardAPI:
         import time as _t
         # Разделитель табуляция — Excel не путает с датами
         sep = "\t"
-        lines = [sep.join(["Название", "Тикер", "ISIN", "Тип", "Кол-во", "Цена", "Стоимость", "P&L день", "P&L всё время", "Счёт"])]
+        lines = [sep.join(["Название", "Тикер", "ISIN", "Тип", "Кол-во", "Цена", "Стоимость", "P&L день", "P&L всё время", "Счёт", "Цена × количество"])]
         for p in positions:
             qty = p.get("qty", 0)
             qty_s = str(qty) if isinstance(qty, int) or qty == int(qty) else f"{qty:.2f}"
@@ -96,6 +99,7 @@ class _DashboardAPI:
                 f"{p.get('day_delta', 0):.2f}".replace(".", ","),
                 f"{p.get('alltime_delta', 0):.2f}".replace(".", ","),
                 str(p.get("account_name", "")),
+                f"{qty * p.get('current_price', 0):.2f}".replace(".", ","),
             ]))
         fname = f"tbank_positions_{_t.strftime('%Y%m%d_%H%M%S')}.csv"
         if getattr(_sys, 'frozen', False):
@@ -128,8 +132,8 @@ class _DashboardAPI:
         header_fill = PatternFill(start_color="1C1C1E", end_color="1C1C1E", fill_type="solid")
         money_fmt = '#,##0.00 "₽"'
 
-        headers = ["Название", "Тикер", "ISIN", "Тип", "Кол-во", "Цена", "Стоимость", "P&L день", "P&L всё время", "Счёт"]
-        widths = [30, 15, 15, 12, 10, 12, 15, 12, 15, 20]
+        headers = ["Название", "Тикер", "ISIN", "Тип", "Кол-во", "Цена", "Стоимость", "P&L день", "P&L всё время", "Счёт", "Цена × количество"]
+        widths = [30, 15, 15, 12, 10, 12, 15, 12, 15, 20, 22]
         for i, (h, w) in enumerate(zip(headers, widths), 1):
             cell = ws.cell(row=1, column=i, value=h)
             cell.font = header_font
@@ -144,15 +148,16 @@ class _DashboardAPI:
             ws.cell(row=r, column=5, value=p.get("qty", 0))
             c = ws.cell(row=r, column=6, value=p.get("current_price", 0))
             c.number_format = money_fmt
-            # Стоимость = формула E*F
+            # Стоимость по данным брокера
             c = ws.cell(row=r, column=7)
-            c.value = f"=E{r}*F{r}"
+            c.value = p.get("current_value", 0)
             c.number_format = money_fmt
             c = ws.cell(row=r, column=8, value=p.get("day_delta", 0))
             c.number_format = money_fmt
             c = ws.cell(row=r, column=9, value=p.get("alltime_delta", 0))
             c.number_format = money_fmt
             ws.cell(row=r, column=10, value=p.get("account_name", ""))
+            ws.cell(row=r, column=11, value=f"=E{r}*F{r}").number_format = money_fmt
 
         # Строка итого
         tr = len(positions) + 2
@@ -246,8 +251,7 @@ class _DashboardAPI:
             xml += f'<Cell><Data ss:Type="String">{_xml_esc(p.get("instrumentType", ""))}</Data></Cell>\n'
             xml += f'<Cell><Data ss:Type="Number">{p.get("qty", 0)}</Data></Cell>\n'
             xml += f'<Cell ss:StyleID="Money"><Data ss:Type="Number">{p.get("current_price", 0):.2f}</Data></Cell>\n'
-            # Стоимость = формула: Кол-во × Цена (E × F)
-            xml += f'<Cell ss:StyleID="Money" ss:Formula="=RC[-2]*RC[-1]"><Data ss:Type="Number">{p.get("current_value", 0):.2f}</Data></Cell>\n'
+            xml += f'<Cell ss:StyleID="Money" ><Data ss:Type="Number">{p.get("current_value", 0):.2f}</Data></Cell>\n'
             xml += f'<Cell ss:StyleID="Money"><Data ss:Type="Number">{p.get("day_delta", 0):.2f}</Data></Cell>\n'
             xml += f'<Cell ss:StyleID="Money"><Data ss:Type="Number">{p.get("alltime_delta", 0):.2f}</Data></Cell>\n'
             xml += f'<Cell><Data ss:Type="String">{_xml_esc(p.get("account_name", ""))}</Data></Cell>\n'
@@ -433,13 +437,13 @@ class _DashboardAPI:
         return out_path
 
     def set_horizon(self, days: int):
-        if isinstance(days, bool) or not isinstance(days, int) or days <= 0:
+        if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 36500:
             raise ValueError("Горизонт событий: положительное целое число дней.")
         try:
             self._store.set_horizon(days, self._cfg)
         except (OSError, ValueError, TypeError) as e:
             raise RuntimeError("Не удалось сохранить горизонт событий. Проверьте права и свободное место.") from e
-        threading.Thread(target=self._refresh, daemon=True).start()
+        threading.Thread(target=self._refresh, kwargs={"force_bonds": True}, daemon=True).start()
 
     # ── Управление подключениями ──────────────────────────────────────────────
 
@@ -452,6 +456,7 @@ class _DashboardAPI:
                 "broker":      c.get("broker", "tbank"),
                 "enabled":     c.get("enabled", True),
                 "use_sandbox": c.get("use_sandbox", False),
+                "connection_id": c.get("connection_id"),
                 "has_token":   bool(c.get("token")),
             }
             for c in conns
@@ -476,7 +481,9 @@ class _DashboardAPI:
             log.warning("add_connection verify failed [%s]: %s", broker, e)
             return {"ok": False, "error": str(e)[:160]}
         conns = deepcopy(self._cfg.get("connections", []))
+        import uuid
         conns.append({
+            "connection_id": uuid.uuid4().hex,
             "name":        name.strip() or BROKERS.get(broker, broker),
             "broker":      broker,
             "token":       token,

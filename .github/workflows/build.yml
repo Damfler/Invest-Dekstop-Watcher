@@ -37,8 +37,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt
-          pip install pyinstaller>=6.0
+          python -m pip install -r requirements-build.txt
+          python -m pip check
 
       - name: Run tests
         run: python -m unittest discover -s tests -v
@@ -49,20 +49,27 @@ jobs:
       - name: Build .exe
         run: python -m PyInstaller stack.spec --noconfirm --clean
 
+      - name: Smoke test
+        run: |
+          $p = Start-Process -FilePath dist/Stack.exe -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'Smoke test failed' }
+
+      - name: Prepare release notes
+        shell: pwsh
+        run: |
+          $notes = 'releases/${{ steps.version.outputs.TAG }}.md'
+          if (Test-Path -LiteralPath $notes) {
+            Copy-Item -LiteralPath $notes -Destination release-notes.md
+          } else {
+            'Скачайте **Stack.exe** и запустите мастер настройки.' | Set-Content release-notes.md -Encoding utf8
+          }
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.TAG }}
           name: "Stack v${{ steps.version.outputs.VERSION }}"
-          body: |
-            ## Stack v${{ steps.version.outputs.VERSION }}
-
-            ### Установка
-            1. Скачайте `Stack.exe`
-            2. Запустите — при первом запуске откроется мастер настройки
-            3. Введите API-токен T-Invest
-
-            Данные хранятся в `%APPDATA%\Stack\`
+          body_path: release-notes.md
           files: dist/Stack.exe
           draft: false
           prerelease: false

@@ -2,7 +2,30 @@
 analytics.py — аналитические расчёты поверх данных портфеля
 """
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal
 from utils.formatting import days_until, fmt_pct
+
+
+def currency_code(event):
+    code = (event.get("currency") or "").strip().upper()
+    return "RUB" if code in ("RUB", "RUR", "SUR") else code or "?"
+
+
+def cash_text(amount, event):
+    code = currency_code(event)
+    return f"{amount:,.2f} {'₽' if code == 'RUB' else code}".replace(",", " ")
+
+
+def coupon_totals(events, days):
+    totals = {}
+    for e in events:
+        if e["type"] != "coupon" or not e.get("date") or not 0 <= days_until(e["date"]) <= days:
+            continue
+        code = currency_code(e)
+        amount = Decimal(str(e.get("amount") or e.get("amount_est") or 0))
+        totals[code] = totals.get(code, Decimal(0)) + amount * Decimal(str(e["qty"]))
+    return totals
+
 
 
 # ──────────────────────────────────────────────────────────
@@ -39,7 +62,7 @@ def compute_portfolio_ytm(bond_positions: list[dict]) -> float | None:
 
     for pos in bond_positions:
         mat  = pos.get("maturity_date")
-        if not mat:
+        if not mat or not pos.get("annual_coupon"):
             continue
         if isinstance(mat, str):
             from utils.formatting import parse_ts
@@ -51,7 +74,7 @@ def compute_portfolio_ytm(bond_positions: list[dict]) -> float | None:
         ytm   = calc_ytm_simple(
             coupon_per_year  = pos.get("annual_coupon", 0),
             current_price    = pos.get("current_price", 0),
-            face_value       = pos.get("face_value", 1000),
+            face_value       = pos.get("face_value", 0),
             years_to_maturity = years,
         )
         if ytm is None:
@@ -75,6 +98,7 @@ _TYPE_MAP = {
     "share":    "Акции",
     "etf":      "Фонды",
     "currency": "Валюта",
+    "metal":    "Драгметаллы",
     "futures":  "Фьючерсы",
     "option":   "Опционы",
     "sp":       "Структурные",
@@ -143,7 +167,7 @@ def monthly_coupon_flow(bond_events: list[dict],
     buckets: dict[tuple, float] = {}
 
     for e in bond_events:
-        if e["type"] != "coupon":
+        if e["type"] != "coupon" or currency_code(e) != "RUB":
             continue
         dt = e["date"]
         if dt is None:
@@ -157,7 +181,8 @@ def monthly_coupon_flow(bond_events: list[dict],
 
     result = []
     for i in range(months):
-        d   = now + timedelta(days=30 * i)
+        year, month = divmod(now.year * 12 + now.month - 1 + i, 12)
+        d = now.replace(day=1, year=year, month=month+1)
         key = (d.year, d.month)
         lbl = d.strftime("%b %y").capitalize()
         result.append((lbl, round(buckets.get(key, 0), 2)))
@@ -170,17 +195,4 @@ def monthly_coupon_flow(bond_events: list[dict],
 # ──────────────────────────────────────────────────────────
 
 def coupon_sum_horizon(bond_events: list[dict], days: int) -> float:
-    now     = datetime.now(timezone.utc)
-    horizon = now + timedelta(days=days)
-    total   = 0.0
-    for e in bond_events:
-        if e["type"] != "coupon":
-            continue
-        dt = e["date"]
-        if dt is None:
-            continue
-        dt_utc = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        if now < dt_utc <= horizon:
-            amount = e.get("amount") or e.get("amount_est") or 0
-            total += amount * e["qty"]
-    return total
+    return float(coupon_totals(bond_events, days).get("RUB", 0))

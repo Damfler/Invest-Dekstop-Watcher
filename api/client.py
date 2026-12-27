@@ -66,7 +66,7 @@ class TBankAPI:
         })
         self._throttle_lock = threading.Lock()
         self._last_request_ts = 0.0
-        self._bond_cache: dict[str, dict] = {}
+        self._bond_cache: dict[str, tuple[float, dict]] = {}
         self._bond_fail_until: dict[str, float] = {}
         log.info("API [%s] %s — %s", label, self._env, self.base)
 
@@ -172,9 +172,9 @@ class TBankAPI:
     def get_bond_by_figi(self, figi: str) -> dict | None:
         if not figi:
             return None
-        if figi in self._bond_cache:
+        if figi in self._bond_cache and time.monotonic() - self._bond_cache[figi][0] < 3600:
             log.debug("API [%s/%s] BondBy cache hit figi=%s", self._label, self._env, figi)
-            return self._bond_cache[figi]
+            return self._bond_cache[figi][1]
         fail_until = self._bond_fail_until.get(figi, 0)
         if fail_until > time.monotonic():
             log.debug(
@@ -186,7 +186,7 @@ class TBankAPI:
                 BOND_BY, {"idType": ID_TYPE_FIGI, "id": figi},
             ).get("instrument")
             if bond:
-                self._bond_cache[figi] = bond
+                self._bond_cache[figi] = (time.monotonic(), bond)
                 self._bond_fail_until.pop(figi, None)
             return bond
         except TBankAPIError as e:
@@ -222,7 +222,7 @@ class TBankAPI:
             }).get("events", [])
         except Exception as e:
             log.debug("get_bond_coupons(%s): %s", figi, e)
-            return []
+            raise
 
     def get_dividends(self, figi: str, from_dt: datetime, to_dt: datetime) -> list[dict]:
         """Получить дивиденды по инструменту (figi) за период."""
@@ -234,4 +234,4 @@ class TBankAPI:
             }).get("dividends", [])
         except Exception as e:
             log.debug("get_dividends(%s): %s", figi, e)
-            return []
+            raise

@@ -30,7 +30,7 @@ def needs_wizard(cfg: dict) -> bool:
     if not connections:
         return True
     return all(
-        not c.get("token") or c.get("token") == TOKEN_STUB
+        not c.get("enabled", True) or not c.get("token") or c.get("token") == TOKEN_STUB
         for c in connections
     )
 
@@ -419,10 +419,10 @@ def run_wizard() -> str | None:
                 "broker": broker, "token": tok, "enabled": True, "use_sandbox": False,
             }
             existing = cfg.get("connections", [])
-            if existing:
-                existing[0] = conn
-            else:
-                existing = [conn]
+            from constants import TOKEN_STUB
+            existing = [c for c in existing if c.get("protected_token") or
+                        c.get("token") not in (None, "", TOKEN_STUB)]
+            existing.append(conn)
             cfg["connections"] = existing
             cfg.pop("token", None)
             cfg.pop("broker", None)

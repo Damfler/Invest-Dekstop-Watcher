@@ -107,10 +107,13 @@ class MenuBuilder:
     # ──────────────────────────────────────────────────────
     def _portfolio_section(self, s: dict) -> list:
         items = []
+        if s.get("calendar_error"):
+            items.append(pystray.MenuItem("⚠ Календарь неполный", None, enabled=False))
         if s["error"]:
             items.append(pystray.MenuItem(
                 f"⚠ Ошибка: {s['error']}", None, enabled=False))
-            return items
+            if not s["portfolios"]:
+                return items
         if not s["portfolios"]:
             items.append(pystray.MenuItem("Загрузка…", None, enabled=False))
             return items
@@ -133,7 +136,7 @@ class MenuBuilder:
             delta = p["day_delta"] if mode == "day" else p["alltime_delta"]
             arrow = "▲" if delta >= 0 else "▼"
             items.append(pystray.MenuItem(
-                f"{p['name']}:  {fmt_total(p['total'])}   {arrow} {fmt_delta(delta)}",
+                f"{'⚠ ' if p.get('stale') else ''}{p['name']}:  {fmt_total(p['total'])}   {arrow} {fmt_delta(delta)}",
                 lambda _, aid=p["account_id"]: webbrowser.open(TBANK_PORTFOLIO_URL),
             ))
         return items
@@ -155,9 +158,10 @@ class MenuBuilder:
 
             parts = []
             for d in (30, 90):
-                s_val = an.coupon_sum_horizon(bond_events, d)
-                if s_val > 0:
-                    parts.append(f"{d} дн.: {fmt_money(s_val)}")
+                totals = an.coupon_totals(bond_events, d)
+                if totals:
+                    amounts = [an.cash_text(value, {"currency": code}) for code, value in totals.items()]
+                    parts.append(f"{d} дн. " + " + ".join(amounts))
             if parts:
                 items.append(pystray.MenuItem(
                     "📆 Купоны вперёд:  " + "   |   ".join(parts),
@@ -200,7 +204,7 @@ class MenuBuilder:
         ytm = an.compute_portfolio_ytm(s["bond_analytics"])
         if ytm is not None:
             items.append(pystray.MenuItem(
-                f"📊 Средний YTM: {ytm:.2f}%", None, enabled=False))
+                f"📊 Средний YTM ≈ {ytm:.2f}%", None, enabled=False))
 
         return items
 
@@ -252,9 +256,10 @@ class MenuBuilder:
         coupons    = [e for e in events if e["type"] == "coupon"]
         offers     = [e for e in events if e["type"] == "offer"]
         calls      = [e for e in events if e["type"] == "call"]
+        amortizations = [e for e in events if e["type"] == "amortization"]
         maturities = [e for e in events if e["type"] == "maturity"]
 
-        if not (coupons or offers or calls or maturities):
+        if not (coupons or offers or calls or maturities or amortizations):
             items.append(pystray.MenuItem(
                 f"Нет событий в ближайшие {horizon} дн.",
                 None, enabled=False,
@@ -273,7 +278,7 @@ class MenuBuilder:
             for e in coupons[:self._max_events]:
                 d       = days_until(e["date"])
                 tip     = fmt_days(d)
-                nkd_inf = bond_nkd.get(e["figi"])
+                nkd_inf = bond_nkd.get(e.get("key", e["figi"]))
                 nkd_str = (f"  НКД: {fmt_money(nkd_inf['nkd_per'])}"
                            if nkd_inf and nkd_inf["nkd_per"] > 0 else "")
                 amount  = e.get("amount")
@@ -283,13 +288,13 @@ class MenuBuilder:
                     total_p = amount * e["qty"]
                     line = (f"   {e['name']}  [{e['isin']}]  —  "
                             f"{fmt_date(e['date'])} ({tip})"
-                            f"   {fmt_money(amount)}/бум x {e['qty']} = {fmt_money(total_p)}"
+                            f"   {an.cash_text(amount, e)}/бум x {e['qty']} = {an.cash_text(total_p, e)}"
                             f"{nkd_str}")
                 elif est:
                     total_p = est * e["qty"]
                     line = (f"   {e['name']}  [{e['isin']}]  —  "
                             f"{fmt_date(e['date'])} ({tip})"
-                            f"   ~ {fmt_money(est)}/бум x {e['qty']} = ~ {fmt_money(total_p)}"
+                            f"   ~ {an.cash_text(est, e)}/бум x {e['qty']} = ~ {an.cash_text(total_p, e)}"
                             f"  (по НКД){nkd_str}")
                 else:
                     line = (f"   {e['name']}  [{e['isin']}]  —  "
@@ -306,6 +311,7 @@ class MenuBuilder:
 
         for ev_list, header in [(offers, "📌 Put-оферты:"),
                                 (calls,  "📞 Колл-оферты:"),
+                                (amortizations, "Амортизация:"),
                                 (maturities, "🏁 Погашения:")]:
             if not ev_list:
                 continue

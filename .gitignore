@@ -43,3 +43,8 @@ assets/fonts/
 
 notifications.json
 notifications.json.tmp
+
+config.json*.bak
+.config-*.tmp
+.history/
+.venv/

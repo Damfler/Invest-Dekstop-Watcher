@@ -59,7 +59,7 @@ def bond_coupons(secid: str, *, from_dt: datetime, to_dt: datetime) -> list[dict
         )
     except Exception as e:
         log.debug("bond_coupons(%s): %s", secid, e)
-        return []
+        raise
 
     coupons = _flatten(j.get("coupons") or {})
     out: list[dict] = []
@@ -91,7 +91,7 @@ def bond_coupons(secid: str, *, from_dt: datetime, to_dt: datetime) -> list[dict
         units = int(v)
         nano = int(round((v - units) * 1_000_000_000))
         currency = a.get("CURRENCYID") or a.get("currencyid") or a.get("FACEUNIT") or a.get("faceunit") or ""
-        out.append({"couponDate": f"{dt}T00:00:00Z", "payOneBond": {"units": units, "nano": nano, "currency": currency}})
+        out.append({"kind": "amortization", "couponDate": f"{dt}T00:00:00Z", "payOneBond": {"units": units, "nano": nano, "currency": currency}})
 
     out.sort(key=lambda x: x.get("couponDate") or "")
     return out
@@ -112,7 +112,7 @@ def dividends(secid: str, *, from_dt: datetime, to_dt: datetime) -> list[dict]:
         )
     except Exception as e:
         log.debug("dividends(%s): %s", secid, e)
-        return []
+        raise
 
     rows = _flatten(j.get("dividends") or {})
     d0 = from_dt.date()
@@ -155,7 +155,7 @@ def bond_static(secid: str) -> dict | None:
         j = _get(f"securities/{secid}.json", params={"iss.meta": "off"})
     except Exception as e:
         log.debug("bond_static(%s): %s", secid, e)
-        return None
+        raise
 
     desc_rows = _flatten(j.get("description") or {})
     if not desc_rows:

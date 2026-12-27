@@ -63,6 +63,13 @@ class UpdaterTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows update helper')
     def test_windows_helper_restores_previous_executable_when_new_one_cannot_start(self):
+        self._rollback(False)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows update helper')
+    def test_windows_helper_restores_on_early_exit(self):
+        self._rollback(True)
+
+    def _rollback(self, early_exit):
         with tempfile.TemporaryDirectory() as directory:
             current = Path(directory) / 'Stack.exe'
             source = Path(directory) / 'new.exe'
@@ -71,7 +78,11 @@ class UpdaterTests(unittest.TestCase):
                             f"Add-Type -TypeDefinition '{code}' -OutputAssembly '{current}' -OutputType ConsoleApplication"],
                            check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
             original = current.read_bytes()
-            source.write_bytes(b'MZinvalid executable')
+            if early_exit:
+                import shutil
+                shutil.copyfile(shutil.which('whoami.exe'), source)
+            else:
+                source.write_bytes(b'MZinvalid executable')
             helpers = []
             real_spawn = subprocess.Popen
             def spawn(*args, **kwargs):
@@ -88,7 +99,9 @@ class UpdaterTests(unittest.TestCase):
             helpers[0].wait(timeout=10)
             self.assertTrue(marker.exists(), 'Previous version did not restart')
             self.assertEqual(current.read_bytes(), original)
-            self.assertEqual(Path(str(current) + '.failed').read_bytes(), source.read_bytes())
+            failed = Path(str(current) + '.failed')
+            self.assertTrue(failed.exists(), (Path(directory)/'update.log').read_text(encoding='utf-8-sig'))
+            self.assertEqual(failed.read_bytes(), source.read_bytes())
 
 
 if __name__ == '__main__':

@@ -73,6 +73,9 @@ def _merge_bcs_positions(rows: list) -> list[dict]:
             continue
         cc = (p.get("classCode") or p.get("board") or "").upper()
         ticker = (p.get("ticker") or p.get("secCode") or "").upper()
+        if not ticker and (p.get("instrumentType") or "").upper() in ("CURRENCY", "MONEY"):
+            ticker = (p.get("currency") or "").upper()
+            p = dict(p, ticker=ticker)
         if not ticker:
             continue
         key = (cc, ticker)
@@ -249,7 +252,7 @@ def _class_to_itype(class_code: str, inst_type: str = "") -> str:
         t = str(inst_type).upper()
         _map = {
             "STOCK": "share", "SHARE": "share", "BOND": "bond", "ETF": "etf",
-            "FUND": "etf", "CURRENCY": "currency", "FUTURE": "futures",
+            "METAL": "metal", "PRECIOUS_METAL": "metal", "FUND": "etf", "CURRENCY": "currency", "FUTURE": "futures",
             "FUTURES": "futures", "OPTION": "option",
         }
         if t in _map:
@@ -666,9 +669,13 @@ class BCSAPI:
                     itype = "bond"
                 elif it_raw in ("ETF", "FUND"):
                     itype = "etf"
+                elif it_raw in ("METAL", "PRECIOUS_METAL"):
+                    itype = "metal"
                 elif it_raw in ("CURRENCY", "MONEY"):
                     itype = "currency"
 
+            if ticker.upper() in ("RUB", "SUR", "RUR") and class_code in ("", "CETS", "CNGD"):
+                itype = "currency"
             # Для валюты, когда class_code пустой — даём дефолт (нужно для figi)
             if not class_code and itype == "currency":
                 class_code = "CETS"
@@ -710,7 +717,9 @@ class BCSAPI:
                 "dailyYield":     _float_to_money(pos_day),
             })
 
-        cash = float(summary.get("cash") or 0)
+        # Aggregate cash can include metals and FX. Only use an explicit RUB balance.
+        cash = money_map.get("RUB", 0) if not any(
+            x["ticker"] in ("RUB", "RUR", "SUR") for x in positions) else 0
         if cash > 0 and (not total or total > pos_total + 0.01):
             pos_total += cash
             positions.append({

@@ -4,6 +4,7 @@ cache.py — сохранение и загрузка последних дан�
 Максимальный возраст кэша — 24 часа.
 """
 import json
+import tempfile
 import os
 import sys
 import logging
@@ -22,9 +23,25 @@ MAX_AGE_H     = 24   # часов
 MAX_HISTORY   = 5000  # макс. точек истории (~17 дней при 5-мин интервале)
 
 
+def _atomic(path, payload):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False,
+                                         encoding="utf8") as f:
+            tmp = f.name
+            json.dump(payload, f, ensure_ascii=False, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def save_cache(portfolios: list, bond_events: list,
                bond_nkd: dict, positions_extra: list,
-               bond_analytics: list = None):
+               bond_analytics: list = None, *, scope=None):
     """Сохраняет текущее состояние в cache.json."""
     def _dt(v):
         return v.isoformat() if isinstance(v, datetime) else v
@@ -39,6 +56,7 @@ def save_cache(portfolios: list, bond_events: list,
         return r
 
     payload = {
+        "scope": scope,
         "saved_at":        datetime.now(timezone.utc).isoformat(),
         "portfolios":      portfolios,
         "bond_events":     [_ev(e) for e in bond_events],
@@ -47,8 +65,7 @@ def save_cache(portfolios: list, bond_events: list,
         "bond_analytics":  [_ba(b) for b in (bond_analytics or [])],
     }
     try:
-        with open(CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
+        _atomic(CACHE_FILE, payload)
         log.debug("Кэш сохранён")
     except Exception as e:
         log.warning("Не удалось сохранить кэш: %s", e)
@@ -57,9 +74,12 @@ def save_cache(portfolios: list, bond_events: list,
 def save_history(points: list[dict]):
     """Сохраняет историю портфеля в отдельный файл (без лимита по возрасту)."""
     try:
-        trimmed = points[-MAX_HISTORY:]
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(trimmed, f, ensure_ascii=False)
+        if not points:
+            return
+        # Keep a bounded history for each recent portfolio, including legacy rows.
+        scope = points[-1].get("scope")
+        others = [x for x in load_history() if isinstance(x, dict) and x.get("scope") != scope]
+        _atomic(HISTORY_FILE, others[-4 * MAX_HISTORY:] + points[-MAX_HISTORY:])
     except Exception as e:
         log.warning("Не удалось сохранить историю: %s", e)
 
@@ -70,7 +90,8 @@ def load_history() -> list[dict]:
         return []
     try:
         with open(HISTORY_FILE, encoding="utf-8") as f:
-            return json.load(f)
+            rows = json.load(f)
+            return rows[-5 * MAX_HISTORY:] if isinstance(rows, list) else []
     except Exception as e:
         log.warning("Ошибка чтения истории: %s", e)
         return []

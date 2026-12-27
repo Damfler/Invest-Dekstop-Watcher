@@ -11,6 +11,8 @@ import requests
 import subprocess
 import tempfile
 import hashlib
+import uuid
+import re
 
 log = logging.getLogger("stack.updater")
 
@@ -92,6 +94,29 @@ def check_for_update() -> dict:
     return result
 
 
+def _trusted_release(path):
+    """Both executables must have valid Authenticode from the same certificate."""
+    check = """
+    $ErrorActionPreference = 'Stop'
+    $old = Get-AuthenticodeSignature -LiteralPath $env:STACK_CURRENT
+    $new = Get-AuthenticodeSignature -LiteralPath $env:STACK_CANDIDATE
+    if ($old.Status -ne 'Valid' -or $new.Status -ne 'Valid' -or
+        $old.SignerCertificate.Thumbprint -ne $new.SignerCertificate.Thumbprint) { exit 1 }
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", check],
+        creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, check=False,
+        env={**os.environ, "STACK_CURRENT": sys.executable, "STACK_CANDIDATE": path})
+    return result.returncode == 0
+
+
+def signal_ready():
+    marker = os.environ.pop("STACK_UPDATE_MARKER", "")
+    if getattr(sys, "frozen", False) and re.fullmatch("[a-f0-9]{32}", marker):
+        with open(os.path.join(_UPDATE_DIR, marker + ".ready"), "x"):
+            pass
+
+
 def download_update(url: str, asset_name: str = "Stack.exe", *,
                     size: int | None = None, digest: str | None = None) -> str | None:
     """
@@ -101,7 +126,10 @@ def download_update(url: str, asset_name: str = "Stack.exe", *,
     if asset_name.lower() != "stack.exe":
         log.error("Неожиданное имя файла обновления")
         return None
-    partial = os.path.join(_UPDATE_DIR, asset_name + ".part")
+    if not re.fullmatch("sha256:[0-9a-f]{64}", digest or ""):
+        log.error("Нет корректной контрольной суммы обновления")
+        return None
+    partial = os.path.join(_UPDATE_DIR, uuid.uuid4().hex + ".exe")
     try:
         os.makedirs(_UPDATE_DIR, exist_ok=True)
         dest = os.path.join(_UPDATE_DIR, asset_name)
@@ -119,11 +147,14 @@ def download_update(url: str, asset_name: str = "Stack.exe", *,
             r.close()
         if size is not None and os.path.getsize(partial) != size:
             raise ValueError("Размер обновления не совпадает с релизом")
-        if digest and digest != "sha256:" + sha.hexdigest():
+        if digest != "sha256:" + sha.hexdigest():
             raise ValueError("Контрольная сумма обновления не совпадает с релизом")
         with open(partial, "rb") as f:
             if f.read(2) != b"MZ":
                 raise ValueError("Скачанный файл не является Windows .exe")
+        if getattr(sys, "frozen", False) and not _trusted_release(partial):
+            log.error("Не удалось подтвердить подпись издателя. Требуется ручное обновление.")
+            return None
         os.replace(partial, dest)
 
         size_mb = os.path.getsize(dest) / 1048576
@@ -147,6 +178,12 @@ def apply_update(new_exe_path: str) -> bool:
         log.warning("apply_update: не в режиме .exe")
         return False
 
+    marker = uuid.uuid4().hex
+    try:
+        with open(new_exe_path, "rb") as stream:
+            expected = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return False
     current_exe = sys.executable
     script_path = os.path.join(_UPDATE_DIR, "_update.ps1")
     # Single-quoted PowerShell literals preserve Unicode and paths with shell metacharacters.
@@ -163,6 +200,11 @@ try {{
     $process = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
     if ($process -and -not $process.WaitForExit(60000)) {{ throw 'Application did not exit in 60 seconds' }}
     Copy-Item -LiteralPath $source -Destination $staged -Force
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($staged)
+    try {{ $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }}
+    finally {{ $stream.Dispose(); $sha.Dispose() }}
+    if ($hash -ne '{expected}') {{ throw 'File changed' }}
     for ($attempt = 0; $attempt -lt 60; $attempt++) {{
         try {{
             [System.IO.File]::Replace($staged, $current, $backup)
@@ -173,12 +215,27 @@ try {{
             Start-Sleep -Milliseconds 500
         }}
     }}
-    Start-Process -FilePath $current -WindowStyle Hidden
-    Remove-Item -LiteralPath $source -Force
+    $env:STACK_UPDATE_MARKER = '{marker}'
+    $ready = Join-Path $PSScriptRoot '{marker}.ready'
+    $child = Start-Process -FilePath $current -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 240; $i++) {{
+        if ($child.HasExited) {{ throw 'Early exit' }}
+        if (Test-Path -LiteralPath $ready) {{ break }}
+        Start-Sleep -Milliseconds 250
+    }}
+    if (!(Test-Path -LiteralPath $ready)) {{
+        if (!$child.HasExited) {{ & taskkill.exe /PID $child.Id /T /F | Out-Null }}
+        $child.WaitForExit(5000) | Out-Null
+        throw 'Startup timeout'
+    }}
+    $replaced = $false
+    Remove-Item -LiteralPath $ready -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
     'Update installed successfully' | Out-File -LiteralPath $log -Encoding utf8
 }} catch {{
     $_ | Out-File -LiteralPath $log -Encoding utf8
     if ($replaced) {{ [System.IO.File]::Replace($backup, $current, $current + '.failed') }}
+    $env:STACK_UPDATE_MARKER = $null
     if (Test-Path -LiteralPath $current) {{ Start-Process -FilePath $current -WindowStyle Hidden }}
 }} finally {{
     if (Test-Path -LiteralPath $staged) {{ Remove-Item -LiteralPath $staged -Force }}

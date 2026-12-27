@@ -90,7 +90,7 @@ class NotificationManager:
         currency = "₽" if currency == "RUB" else currency
         payout = (f"{'≈' if estimated else ''}{amount * qty:,.2f} {currency or '(валюта ?)'}"
                   .replace(",", " ") if amount is not None else "сумма уточняется")
-        label = {"coupon": "Купон", "dividend": "Див.", "maturity": "Погаш.",
+        label = {"coupon": "Купон", "dividend": "Див.", "maturity": "Погаш.", "amortization": "Аморт.",
                  "offer": "Put-оферта", "call": "Call-оферта"}[event["type"]]
         detail = f"{event['date']:%d.%m} {label}: {name}, {qty:g} шт."
         return detail if event["type"] in ("offer", "call") else f"{detail}, {payout}"
@@ -126,9 +126,9 @@ class NotificationManager:
                     if days and alert_key(event) in dismissed:
                         continue
                     rows = offers
-                elif kind in ("coupon", "dividend", "maturity") and days in (0, 1):
+                elif kind in ("coupon", "dividend", "maturity", "amortization") and days in (0, 1):
                     stage = "today" if days == 0 else "tomorrow"
-                    if not settings.get(kind + "_" + stage, False):
+                    if not settings.get(("maturity" if kind == "amortization" else kind) + "_" + stage, False):
                         continue
                     rows = payouts
                 else:
