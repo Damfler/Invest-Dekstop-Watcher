@@ -94,22 +94,6 @@ def check_for_update() -> dict:
     return result
 
 
-def _trusted_release(path):
-    """Both executables must have valid Authenticode from the same certificate."""
-    check = """
-    $ErrorActionPreference = 'Stop'
-    $old = Get-AuthenticodeSignature -LiteralPath $env:STACK_CURRENT
-    $new = Get-AuthenticodeSignature -LiteralPath $env:STACK_CANDIDATE
-    if ($old.Status -ne 'Valid' -or $new.Status -ne 'Valid' -or
-        $old.SignerCertificate.Thumbprint -ne $new.SignerCertificate.Thumbprint) { exit 1 }
-    """
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", check],
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, check=False,
-        env={**os.environ, "STACK_CURRENT": sys.executable, "STACK_CANDIDATE": path})
-    return result.returncode == 0
-
-
 def signal_ready():
     marker = os.environ.pop("STACK_UPDATE_MARKER", "")
     if getattr(sys, "frozen", False) and re.fullmatch("[a-f0-9]{32}", marker):
@@ -152,9 +136,6 @@ def download_update(url: str, asset_name: str = "Stack.exe", *,
         with open(partial, "rb") as f:
             if f.read(2) != b"MZ":
                 raise ValueError("Скачанный файл не является Windows .exe")
-        if getattr(sys, "frozen", False) and not _trusted_release(partial):
-            log.error("Не удалось подтвердить подпись издателя. Требуется ручное обновление.")
-            return None
         os.replace(partial, dest)
 
         size_mb = os.path.getsize(dest) / 1048576
@@ -169,7 +150,7 @@ def download_update(url: str, asset_name: str = "Stack.exe", *,
             os.remove(partial)
 
 
-def apply_update(new_exe_path: str) -> bool:
+def apply_update(new_exe_path: str, *, digest: str | None) -> bool:
     """
     Запускает скрытый помощник: ждёт выхода, атомарно заменяет .exe и перезапускает.
     Ошибки помощника сохраняются в update.log; предыдущая версия — в .bak.
@@ -183,6 +164,10 @@ def apply_update(new_exe_path: str) -> bool:
         with open(new_exe_path, "rb") as stream:
             expected = hashlib.file_digest(stream, "sha256").hexdigest()
     except OSError:
+        return False
+    # Anchor both the preflight and staged copy to the original GitHub digest.
+    if digest != "sha256:" + expected:
+        log.error("Файл обновления не соответствует SHA-256 релиза")
         return False
     current_exe = sys.executable
     script_path = os.path.join(_UPDATE_DIR, "_update.ps1")

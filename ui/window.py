@@ -395,7 +395,7 @@ class _DashboardAPI:
             return "download_failed"
         log.info("Применение обновления, перезапуск...")
         self._store.save_to_cache()
-        if not do_apply(exe_path):
+        if not do_apply(exe_path, digest=info.get("digest")):
             return "apply_failed"
         os._exit(0)
 

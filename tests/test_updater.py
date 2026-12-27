@@ -10,6 +10,10 @@ from unittest.mock import Mock, patch
 from utils import updater
 
 
+def digest_of(path):
+    return 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 class UpdaterTests(unittest.TestCase):
     def test_latest_release_selects_stack_and_keeps_integrity_metadata(self):
         response = Mock(status_code=200)
@@ -46,6 +50,16 @@ class UpdaterTests(unittest.TestCase):
             self.assertIsNone(updater.download_update('https://example.org/x', '../Stack.exe'))
             request.assert_not_called()
 
+    def test_modified_download_never_starts_helper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / 'Stack.exe'
+            candidate.write_bytes(b'MZoriginal')
+            digest = digest_of(candidate)
+            candidate.write_bytes(b'MZmodified')
+            with patch.object(updater.sys, 'frozen', True, create=True), patch.object(updater.subprocess, 'Popen') as spawn:
+                self.assertFalse(updater.apply_update(str(candidate), digest=digest))
+                spawn.assert_not_called()
+
     def test_apply_launches_unicode_safe_hidden_helper(self):
         with tempfile.TemporaryDirectory(prefix='Stack тест ') as directory:
             current = Path(directory) / 'current.exe'
@@ -53,7 +67,7 @@ class UpdaterTests(unittest.TestCase):
             current.write_bytes(b'MZold')
             new.write_bytes(b'MZnew')
             with patch.object(updater, '_UPDATE_DIR', directory), patch.object(updater.sys, 'frozen', True, create=True), patch.object(updater.sys, 'executable', str(current)), patch.object(updater.subprocess, 'Popen') as spawn:
-                self.assertTrue(updater.apply_update(str(new)))
+                self.assertTrue(updater.apply_update(str(new), digest=digest_of(new)))
             script = (Path(directory) / '_update.ps1').read_text(encoding='utf-8-sig')
             self.assertIn('[System.IO.File]::Replace', script)
             self.assertIn('WaitForExit', script)
@@ -68,6 +82,48 @@ class UpdaterTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows update helper')
     def test_windows_helper_restores_on_early_exit(self):
         self._rollback(True)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows update helper')
+    def test_unsigned_exe_confirms_ready_and_keeps_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            current = Path(directory) / 'Stack.exe'
+            source = Path(directory) / 'new.exe'
+            current.write_bytes(b'MZprevious')
+            code = """
+using System;
+using System.IO;
+class App {
+    static void Main() {
+        string marker = Environment.GetEnvironmentVariable("STACK_UPDATE_MARKER");
+        string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, marker + ".ready");
+        File.WriteAllText(path, "ok");
+        for (int i = 0; i < 100 && File.Exists(path); i++) System.Threading.Thread.Sleep(50);
+    }
+}
+"""
+            subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                            f"Add-Type -TypeDefinition '{code}' -OutputAssembly '{source}' -OutputType ConsoleApplication"],
+                           check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            expected = digest_of(source)
+            children = []
+            real_spawn = subprocess.Popen
+
+            def spawn(*args, **kwargs):
+                children.append(real_spawn(*args, **kwargs))
+                return children[-1]
+
+            with patch.object(updater, '_UPDATE_DIR', directory), \
+                    patch.object(updater.sys, 'frozen', True, create=True), \
+                    patch.object(updater.sys, 'executable', str(current)), \
+                    patch.object(updater.os, 'getpid', return_value=2147483647), \
+                    patch.object(updater.subprocess, 'Popen', side_effect=spawn):
+                self.assertTrue(updater.apply_update(str(source), digest=expected))
+            self.assertEqual(children[0].wait(timeout=15), 0)
+            self.assertEqual(digest_of(current), expected)
+            self.assertEqual(Path(str(current) + '.bak').read_bytes(), b'MZprevious')
+            self.assertFalse(source.exists())
+            self.assertFalse(list(Path(directory).glob('*.ready')))
+            time.sleep(0.3)
 
     def _rollback(self, early_exit):
         with tempfile.TemporaryDirectory() as directory:
@@ -90,7 +146,7 @@ class UpdaterTests(unittest.TestCase):
                 helpers.append(helper)
                 return helper
             with patch.object(updater, '_UPDATE_DIR', directory), patch.object(updater.sys, 'frozen', True, create=True), patch.object(updater.sys, 'executable', str(current)), patch.object(updater.os, 'getpid', return_value=2147483647), patch.object(updater.subprocess, 'Popen', side_effect=spawn):
-                self.assertTrue(updater.apply_update(str(source)))
+                self.assertTrue(updater.apply_update(str(source), digest=digest_of(source)))
             marker = Path(str(current) + '.started')
             for _ in range(80):
                 if marker.exists():

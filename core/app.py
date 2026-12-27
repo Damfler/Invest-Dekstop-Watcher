@@ -103,7 +103,7 @@ class StackTrayApp:
             self._store.save_to_cache()
             # os._exit завершает весь процесс из любого потока,
             # sys.exit работает только в главном потоке
-            if apply_update(path):
+            if apply_update(path, digest=info.get("digest")):
                 os._exit(0)
 
     # ──────────────────────────────────────────

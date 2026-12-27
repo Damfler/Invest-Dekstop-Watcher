@@ -59,7 +59,7 @@
 | 🔍 **Search & filters** | Position search, 6 sort modes, filters by instrument type |
 | 📤 **Export** | Excel (.xlsx with formulas) and XML, 2 sheets |
 | 🔔 **Notifications** | Windows toasts: coupons, dividends, maturities, offers and portfolio moves; grouped reminders with persistent deduplication |
-| 🔄 **Auto-update** | GitHub Releases, signed builds only |
+| 🔄 **Auto-update** | GitHub Releases with SHA-256 verification |
 | 🎬 **Streamer mode** | Blur balances with one click |
 | ⌨️ **Hotkeys** | `Ctrl+R` refresh, `Esc` close, `1-4` switch tabs |
 | 💿 **Compact mode** | Mono table layout — minimal chrome for daily use |
@@ -112,7 +112,7 @@ The `notifications` object controls `coupon_today`, `coupon_tomorrow`, `dividend
 
 Version 2.9.2 migrates saved API tokens to Windows user-scoped DPAPI. Environment overrides stay in memory. An invalid configuration requires explicit recovery. The backup may contain plaintext from older releases. Keep a way to reissue tokens before changing Windows profiles or downgrading.
 
-Automatic installation requires a SHA-256 digest and valid Authenticode signatures on both executables with the same signing certificate. Unsigned builds require a manual upgrade. The included build workflow does not sign executables.
+From 2.9.3, the updater requires the SHA-256 digest from GitHub Releases and accepts unsigned builds. Users of 2.9.2 must replace Stack.exe once because that version requires Authenticode.
 
 Updates work in the packaged `.exe` only. A GitHub Release must contain `Stack.exe` and have a version greater than the installed version. Commits pushed to the repository, or replacing an asset on the same version, do not trigger an update. Use **Settings → Check for updates** to check manually; the startup check follows `auto_update`.
 
@@ -271,7 +271,7 @@ Broker list lives in `constants.BROKERS` + `wizard.py`. To add one: implement an
 | 🔍 **Поиск и фильтры** | Поиск позиций, сортировка по 6 критериям, фильтры по типу |
 | 📤 **Экспорт** | Excel (.xlsx с формулами) и XML, 2 листа |
 | 🔔 **Уведомления** | Toast: купоны, дивиденды, погашения, оферты и движения портфеля; группировка событий и защита от повторов после перезапуска |
-| 🔄 **Автообновление** | Через GitHub Releases для подписанных сборок |
+| 🔄 **Автообновление** | Через GitHub Releases с проверкой SHA-256 |
 | 🎬 **Режим стримера** | Размытие балансов одним кликом |
 | ⌨️ **Горячие клавиши** | `Ctrl+R` обновить, `Esc` закрыть, `1-4` табы |
 | 💿 **Компактный режим** | Mono-таблица без лишних элементов — для повседневного использования |
@@ -324,7 +324,7 @@ TBANK_TOKEN=t.твой_токен
 
 Начиная с 2.9.2 при первом запуске Stack переносит сохранённые токены под защиту Windows DPAPI текущего пользователя. Значения из .env действуют только в памяти. Повреждённый конфиг сохраняется отдельно после подтверждения в диалоге. Старые резервные копии могут содержать открытые токены. При переходе на другой компьютер, смене профиля Windows или возврате к старой версии может потребоваться повторный ввод токенов.
 
-Для автоматической установки обязательны SHA-256 из метаданных релиза и действительные подписи Authenticode одним сертификатом у обоих EXE. Текущий процесс сборки выпускает неподписанные файлы. Их устанавливают вручную.
+Начиная с 2.9.3 Stack проверяет SHA-256 из GitHub Releases и принимает неподписанные сборки. Если установлена 2.9.2, один раз замените Stack.exe вручную. В этой версии проверка Authenticode встроена в сам обновлятор.
 
 Рублёвый остаток учитывает только явные позиции RUB. Металлы и валютные позиции входят в портфель отдельно. При отсутствии информации о блокировках остаток может отличаться от доступной для вывода суммы. Амортизация отделена от купонов. Оценка YTM приближённая. История общая для активного набора подключений, при смене токена начинается отдельная серия.
 

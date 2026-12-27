@@ -243,14 +243,18 @@ class Regression(unittest.TestCase):
         self.assertEqual({e["account_id"]:e["amount"] for e in s.bond_events},
                          {"a:bcs-main":1,"b:bcs-main":2})
 
-    def test_reject_unsigned_update(self):
+    def test_unsigned_download_requires_matching_release_digest(self):
         import hashlib
         data = b"MZtest"
         reply = Mock()
-        reply.iter_content.return_value = [data]
-        with patch.object(updater.sys,"frozen",True,create=True), patch.object(
-            updater,"_UPDATE_DIR",str(self.root)), patch.object(updater.requests,"get",return_value=reply), patch.object(
-            updater,"_trusted_release",return_value=False):
-            self.assertIsNone(updater.download_update("https://example.test/Stack.exe",
-                              digest="sha256:"+hashlib.sha256(data).hexdigest()))
+        url = "https://example.test/Stack.exe"
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        with patch.object(updater.sys, "frozen", True, create=True), \
+                patch.object(updater, "_UPDATE_DIR", str(self.root)), \
+                patch.object(updater.requests, "get", return_value=reply):
+            reply.iter_content.return_value = [b"MZfake"]
+            self.assertIsNone(updater.download_update(url, size=len(data), digest=digest))
             self.assertFalse(list(self.root.glob("*.exe")))
+            reply.iter_content.return_value = [data]
+            path = updater.download_update(url, size=len(data), digest=digest)
+            self.assertEqual(Path(path).read_bytes(), data)

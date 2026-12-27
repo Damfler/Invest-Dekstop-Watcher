@@ -343,7 +343,7 @@ function startAppUpdate(){
   setTimeout(function(){
     pywebview.api.apply_update().then(function(res){
       if(res==='no_update'){alert('Обновление недоступно');resetUpdateBtn(ver);}
-      else if(res==='download_failed'){alert('Не удалось скачать или проверить обновление. Проверьте сеть, подпись издателя и журнал. Для неподписанных сборок требуется ручное обновление.');resetUpdateBtn(ver);}
+      else if(res==='download_failed'){alert('Не удалось скачать или проверить обновление. Проверьте сеть и журнал проверки SHA-256.');resetUpdateBtn(ver);}
       else if(res==='apply_failed'){alert('Не удалось запустить установку. Проверьте права на папку приложения и блокировку антивирусом; подробности в журнале. Приложение продолжит работу.');resetUpdateBtn(ver);}
     }).catch(function(){
       alert('Ошибка при обновлении');
